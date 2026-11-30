@@ -9,6 +9,7 @@
     let nasFabButton = null;
     let nasFabBadge = null;
     let nasPanel = null;
+    let nasPanelView = "scenes";
     let nasPagePresenceState = "unknown";
     let nasPagePresenceCacheKey = null;
     let nasMovieExtractionPlan = null;
@@ -689,14 +690,38 @@
     }
 
     function getNasRenderableVideos() {
+        const all = Array.from(nasVideos.entries());
         const sceneVideos = getNasSceneVideos();
-
-        // On HotMovies movie descriptions, never display or send legacy preview
-        // streams while waiting for the real scene streams.
         if (nasIsHotMoviesDescriptionPage) {
-            return sceneVideos;
+            // Keep both discovery modes available; never mix their send selections.
+            return nasPanelView === "legacy"
+                ? all.filter(([, video]) => !video.sceneId)
+                : sceneVideos;
         }
-        return sceneVideos.length > 0 ? sceneVideos : Array.from(nasVideos.entries());
+        return sceneVideos.length > 0 ? sceneVideos : all;
+    }
+
+    function nasHotMoviesLoginStatus() {
+        if (!nasIsHotMoviesDescriptionPage) return null;
+        // A cookie by itself is not evidence that HotMovies accepted the login.
+        // Look only at visible site UI; never read or expose cookie values.
+        const selectors = [
+            'a[href*="logout"]', 'a[href*="signout"]',
+            'a[href*="sign-out"]', 'form[action*="logout"]'
+        ];
+        if (selectors.some(selector => document.querySelector(selector))) {
+            return { text: "Connecté (interface HotMovies)", color: "#9ce5ad" };
+        }
+        const body = document.body;
+        if (body && /(?:sign\s*out|log\s*out|déconnexion)/i.test(
+            Array.from(document.querySelectorAll("header, nav"))
+                .map(element => element.innerText || "").join(" ").slice(0, 5000)
+        )) {
+            return { text: "Connecté (interface HotMovies)", color: "#9ce5ad" };
+        }
+        // Do not call this "disconnected": account links and sessions may be
+        // rendered dynamically or through another origin.
+        return { text: "Connexion non confirmée — vérifier le compte HotMovies", color: "#f6ce83" };
     }
 
     function getNasSelectedCount() {
@@ -934,14 +959,16 @@
         send.id = "catcatch-nas-send-button";
         const renderableVideos = getNasRenderableVideos();
         const sceneStreamsReady = getNasSceneVideos().length;
-        const waitingForPlan = nasIsHotMoviesDescriptionPage && !nasMovieExtractionPlan;
-        const waitingForSceneStreams = Boolean(nasMovieExtractionPlan?.scenes?.length) && sceneStreamsReady === 0;
+        const sceneMode = nasIsHotMoviesDescriptionPage && nasPanelView === "scenes";
+        const waitingForPlan = sceneMode && !nasMovieExtractionPlan;
+        const waitingForSceneStreams = sceneMode &&
+            Boolean(nasMovieExtractionPlan?.scenes?.length) && sceneStreamsReady === 0;
         send.textContent = waitingForPlan
             ? (nasMovieExtractionLoading ? "Recherche des scènes…" : "Réessayer le plan scènes")
             : waitingForSceneStreams
                 ? "Flux de scènes en attente…"
                 : "SEND " + getNasSelectedCount() + "/" + renderableVideos.length;
-        send.disabled = nasMovieExtractionLoading || waitingForSceneStreams;
+        send.disabled = (waitingForPlan && nasMovieExtractionLoading) || waitingForSceneStreams;
         send.style.border = "0";
         send.style.borderRadius = "10px";
         send.style.padding = "9px 14px";
@@ -954,7 +981,7 @@
                 return;
             }
 
-            if (nasIsHotMoviesDescriptionPage && !nasMovieExtractionPlan) {
+            if (sceneMode && !nasMovieExtractionPlan) {
                 nasMovieExtractionAttempts = 0;
                 nasMovieExtractionError = null;
                 loadNasMovieExtractionPlan();
@@ -964,7 +991,7 @@
 
             // Never dispatch preview streams when the hidden full-player page failed.
             // Re-evaluate on every click, allowing the user to retry after it loads.
-            const playerStatus = nasHotMoviesFullPlayerStatus();
+            const playerStatus = sceneMode ? nasHotMoviesFullPlayerStatus() : { ok: true };
             if (!playerStatus.ok) {
                 send.textContent = "✕ LECTEUR — " + playerStatus.error;
                 send.title = playerStatus.error;
@@ -973,7 +1000,7 @@
                 return;
             }
 
-            if (nasIsHotMoviesDescriptionPage) {
+            if (sceneMode) {
                 const suspect = getNasRenderableVideos()
                     .map(([, video]) => video)
                     .find(video =>
@@ -1197,7 +1224,39 @@
         header.appendChild(actions);
         nasPanel.appendChild(header);
 
+        if (nasIsHotMoviesDescriptionPage) {
+            const tabs = document.createElement("div");
+            tabs.style.display = "flex";
+            tabs.style.gap = "8px";
+            tabs.style.padding = "0 12px 8px";
+            for (const [view, label] of [
+                ["scenes", "Scènes (Vidaexo)"],
+                ["legacy", "Vidéos détectées (ancien mode)"]
+            ]) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = label;
+                button.style.padding = "7px 10px";
+                button.style.borderRadius = "8px";
+                button.style.border = "1px solid #555";
+                button.style.color = "#fff";
+                button.style.background = nasPanelView === view ? "#38586e" : "#252525";
+                button.addEventListener("click", () => {
+                    nasPanelView = view;
+                    renderNasPanel();
+                });
+                tabs.appendChild(button);
+            }
+            nasPanel.appendChild(tabs);
 
+            const login = nasHotMoviesLoginStatus();
+            const status = document.createElement("div");
+            status.style.padding = "0 12px 10px";
+            status.style.fontSize = "12px";
+            status.style.color = login.color;
+            status.textContent = "HotMovies : " + login.text;
+            nasPanel.appendChild(status);
+        }
 
         if (nasIsHotMoviesDescriptionPage && (nasMovieExtractionLoading || nasMovieExtractionError)) {
             const diagnostic = document.createElement("div");
@@ -1212,7 +1271,17 @@
         }
 
         const sceneVideos = getNasSceneVideos();
-        if (sceneVideos.length > 0) {
+        if (nasIsHotMoviesDescriptionPage && nasPanelView === "legacy") {
+            for (const [key, video] of getNasRenderableVideos()) {
+                nasPanel.appendChild(createNasVideoCard(key, video));
+            }
+            if (!getNasRenderableVideos().length) {
+                const empty = document.createElement("div");
+                empty.style.padding = "12px";
+                empty.textContent = "Aucun média détecté par l'ancien mode.";
+                nasPanel.appendChild(empty);
+            }
+        } else if (sceneVideos.length > 0) {
             nasPanel.appendChild(createNasSceneSelector(sceneVideos));
         } else if (nasIsHotMoviesDescriptionPage) {
             const waiting = document.createElement("div");
@@ -1305,16 +1374,10 @@
             details.style.whiteSpace = "normal";
             const scene = video.scene || nasSceneById(video.sceneId) || {};
             const localNames = Array.isArray(scene.localActressNames) ? scene.localActressNames : [];
-            const catalogDuration = String(scene.durationText || "").trim();
-            const streamDuration = Number(video.duration);
-            const streamText = Number.isFinite(streamDuration) && streamDuration > 0
-                ? "Flux HLS : " + nasFormatDuration(streamDuration)
-                : "Flux HLS : durée inconnue";
-            details.textContent = [
-                localNames.join(", "),
-                catalogDuration ? "Scène annoncée : " + catalogDuration : "",
-                streamText
-            ].filter(Boolean).join(" · ");
+            const duration = String(scene.durationText || "").trim() ||
+                nasFormatDuration(video.duration);
+            details.textContent = [localNames.join(", "), duration]
+                .filter(Boolean).join(" · ");
             const description = document.createElement("span");
             description.style.display = "flex";
             description.style.flexDirection = "column";
