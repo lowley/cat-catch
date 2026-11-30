@@ -689,12 +689,14 @@
     }
 
     function getNasRenderableVideos() {
-        const all = Array.from(nasVideos.entries());
         const sceneVideos = getNasSceneVideos();
 
-        // Tant qu'aucun flux de scène n'a réellement été capturé,
-        // conserver l'ancien affichage des flux du film.
-        return sceneVideos.length > 0 ? sceneVideos : all;
+        // On HotMovies movie descriptions, never display or send legacy preview
+        // streams while waiting for the real scene streams.
+        if (nasIsHotMoviesDescriptionPage) {
+            return sceneVideos;
+        }
+        return sceneVideos.length > 0 ? sceneVideos : Array.from(nasVideos.entries());
     }
 
     function getNasSelectedCount() {
@@ -972,7 +974,10 @@
             }
 
             if (nasIsHotMoviesDescriptionPage) {
-                const suspect = Array.from(nasVideos.values()).find(video =>
+                const suspect = getNasRenderableVideos()
+                    .map(([, video]) => video)
+                    .find(video =>
+                    video.includeSelected !== false &&
                     video.selected >= 0 &&
                     video.variants[video.selected] &&
                     Number.isFinite(Number(video.duration)) &&
@@ -1209,6 +1214,14 @@
         const sceneVideos = getNasSceneVideos();
         if (sceneVideos.length > 0) {
             nasPanel.appendChild(createNasSceneSelector(sceneVideos));
+        } else if (nasIsHotMoviesDescriptionPage) {
+            const waiting = document.createElement("div");
+            waiting.style.padding = "12px";
+            waiting.style.color = "#bbb";
+            waiting.textContent = nasMovieExtractionError
+                ? "Scènes indisponibles : " + nasMovieExtractionError
+                : "Recherche des scènes et de leurs flux HLS…";
+            nasPanel.appendChild(waiting);
         } else {
             for (const [key, video] of getNasRenderableVideos()) {
                 nasPanel.appendChild(createNasVideoCard(key, video));
@@ -1292,8 +1305,16 @@
             details.style.whiteSpace = "normal";
             const scene = video.scene || nasSceneById(video.sceneId) || {};
             const localNames = Array.isArray(scene.localActressNames) ? scene.localActressNames : [];
-            const duration = String(scene.durationText || "").trim() || nasFormatDuration(video.duration);
-            details.textContent = [localNames.join(", "), duration].filter(Boolean).join(" · ");
+            const catalogDuration = String(scene.durationText || "").trim();
+            const streamDuration = Number(video.duration);
+            const streamText = Number.isFinite(streamDuration) && streamDuration > 0
+                ? "Flux HLS : " + nasFormatDuration(streamDuration)
+                : "Flux HLS : durée inconnue";
+            details.textContent = [
+                localNames.join(", "),
+                catalogDuration ? "Scène annoncée : " + catalogDuration : "",
+                streamText
+            ].filter(Boolean).join(" · ");
             const description = document.createElement("span");
             description.style.display = "flex";
             description.style.flexDirection = "column";
