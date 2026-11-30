@@ -928,6 +928,37 @@ chrome.runtime.onMessage.addListener(function (Message, sender, sendResponse) {
 
                 Message.data.filename = naming.data.targetName;
 
+                // Scene-level idempotency: trust only confirmed physical files.
+                // A stale Vidaexo record must never prevent a re-download.
+                const presence = await vidaexoRequest("/videos/presence", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        sourceUrl: Message.sceneNamingRequest.filmSourceUrl || "",
+                        filmSourceUrl: Message.sceneNamingRequest.filmSourceUrl || "",
+                        sceneIndex: Message.sceneNamingRequest.sceneIndex || 0,
+                        originalFilename: naming.data.targetName
+                    })
+                });
+                if (!presence.ok || !presence.data?.ok) {
+                    sendResponse({
+                        ok: false,
+                        stage: "PRESENCE",
+                        status: presence.status ?? 0,
+                        error: presence.data?.error || presence.error ||
+                            "SCENE_PRESENCE_UNAVAILABLE"
+                    });
+                    return;
+                }
+                if (presence.data.present === true || presence.data.inProgress === true) {
+                    sendResponse({
+                        ok: true,
+                        skipped: true,
+                        reason: presence.data.present === true
+                            ? "ALREADY_PRESENT" : "ALREADY_IN_PROGRESS"
+                    });
+                    return;
+                }
+
                 pendingVideo = {
                     sourceUrl: Message.sceneNamingRequest.sceneSourceUrl || Message.sceneNamingRequest.filmSourceUrl || null,
                     coverUrl: Message.sceneNamingRequest.coverUrl || null,
