@@ -1029,6 +1029,7 @@
             });
 
             let success = 0;
+            let skipped = 0;
             let errors = 0;
             let firstError = null;
 
@@ -1111,6 +1112,8 @@
                                             };
                                         }
                                     }
+                                } else if (response.skipped === true) {
+                                    skipped++;
                                 } else {
                                     success++;
                                 }
@@ -1140,8 +1143,9 @@
                 }
             }));
 
-            if (errors === 0 && success > 0) {
-                send.textContent = "✓ ENVOYÉ " + success;
+            if (errors === 0 && (success > 0 || skipped > 0)) {
+                send.textContent = "✓ ENVOYÉ " + success +
+                    (skipped ? " · IGNORÉ " + skipped : "");
 
                 setTimeout(function () {
                     if (nasPanel) {
@@ -1150,8 +1154,10 @@
                     }
                 }, 500);
 
-            } else if (success > 0) {
-                send.textContent = "✓ " + success + " / ✕ " + errors;
+            } else if (success > 0 || skipped > 0) {
+                send.textContent = "✓ " + success +
+                    (skipped ? " · IGNORÉ " + skipped : "") +
+                    " / ✕ " + errors;
                 send.disabled = false;
 
             } else {
