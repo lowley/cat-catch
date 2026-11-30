@@ -467,6 +467,12 @@
 
         document.documentElement.appendChild(nasPanel);
 
+        // A file may have been deleted on the NAS since the previous opening.
+        // Refresh both page and media presence instead of trusting cached badges.
+        checkNasPagePresence(true);
+        for (const video of nasVideos.values()) {
+            video.presenceCacheKey = null;
+        }
         renderNasPanel();
     }
 
