@@ -303,61 +303,52 @@
 
     }
 
-    // Only the second HotMovies page should provide full-length scene streams.
-    // The presence of an iframe element alone is NOT proof that it loaded.
+    // In scene-rebuild, Vidaexo replaces the movie iframe with one iframe per
+    // scene. Never validate the old, deliberately removed movie iframe at SEND.
     function nasHotMoviesFullPlayerStatus() {
         if (!nasIsHotMoviesDescriptionPage) {
             return { ok: true };
         }
 
-        const iframe = document.getElementById("catcatch-hotmovies-player");
-        if (!iframe) {
-            return { ok: false, error: "Lecteur integral absent (iframe non creee)" };
+        if (!Array.isArray(nasMovieExtractionPlan?.scenes) ||
+            nasMovieExtractionPlan.scenes.length === 0) {
+            return { ok: false, error: "Plan de scenes Vidaexo indisponible" };
         }
 
-        try {
-            const frameWindow = iframe.contentWindow;
-            const doc = iframe.contentDocument;
-            if (!frameWindow || !doc || doc.readyState !== "complete") {
-                return { ok: false, error: "Seconde page HotMovies pas encore chargee" };
-            }
+        const selected = getNasRenderableVideos()
+            .map(([, video]) => video)
+            .filter(video => video.includeSelected !== false &&
+                video.selected >= 0 && Boolean(video.variants[video.selected]));
 
-            const current = new URL(frameWindow.location.href);
-            const expected = new URL(iframe.src);
-            if (current.origin !== expected.origin ||
-                current.pathname !== expected.pathname ||
-                current.searchParams.get("viewpart") !== "videoplayer") {
+        if (!selected.length) {
+            return { ok: false, error: "Aucune scene selectionnee" };
+        }
+
+        for (const video of selected) {
+            const sceneId = String(video.sceneId || "");
+            const iframe = nasSceneFrames.get(sceneId);
+            const state = nasSceneFrameStatus.get(sceneId);
+            const scene = nasSceneById(sceneId);
+
+            if (!sceneId || !scene || !iframe || !iframe.isConnected || !state) {
                 return {
                     ok: false,
-                    error: /ageverification|sign.?in|login/i.test(current.pathname)
-                        ? "Session HotMovies expiree ou verification d'age requise"
-                        : "Redirection inattendue de la seconde page HotMovies"
+                    error: "Lecteur de scene absent ou non associe au plan Vidaexo"
                 };
             }
 
-            if (!doc.body || !doc.body.textContent.trim() && !doc.querySelector("video, iframe")) {
-                return { ok: false, error: "Seconde page HotMovies vide" };
-            }
-
-            // Do not mistake the site shell or an authentication form for the player.
-            const hasPlayer = Boolean(
-                doc.querySelector("video, .movie__scenes__scene, [id*='player'], [class*='video-player']") ||
-                Array.from(doc.scripts).some(script => /AEVideoPlayer/.test(script.textContent || ""))
-            );
-            if (!hasPlayer) {
+            // The iframe load event proves only that a document loaded.
+            // Association with a detected HLS playlist is required as well.
+            if (!state.loadSeen || !state.extensionReady || !state.sceneStreamReady) {
                 return {
                     ok: false,
-                    error: "Seconde page chargee, mais lecteur integral introuvable (session ?)"
+                    error: "Scene " + (scene.indexInFilm || sceneId) +
+                        " : lecteur ou flux integral non confirme"
                 };
             }
-
-            return { ok: true };
-        } catch (error) {
-            return {
-                ok: false,
-                error: "Lecture de la seconde page impossible (redirection ou origine differente)"
-            };
         }
+
+        return { ok: true };
     }
 
     function nasLoadHotMoviesPlayerInBackground() {
