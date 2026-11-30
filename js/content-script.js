@@ -303,6 +303,63 @@
 
     }
 
+    // Only the second HotMovies page should provide full-length scene streams.
+    // The presence of an iframe element alone is NOT proof that it loaded.
+    function nasHotMoviesFullPlayerStatus() {
+        if (!nasIsHotMoviesDescriptionPage) {
+            return { ok: true };
+        }
+
+        const iframe = document.getElementById("catcatch-hotmovies-player");
+        if (!iframe) {
+            return { ok: false, error: "Lecteur integral absent (iframe non creee)" };
+        }
+
+        try {
+            const frameWindow = iframe.contentWindow;
+            const doc = iframe.contentDocument;
+            if (!frameWindow || !doc || doc.readyState !== "complete") {
+                return { ok: false, error: "Seconde page HotMovies pas encore chargee" };
+            }
+
+            const current = new URL(frameWindow.location.href);
+            const expected = new URL(iframe.src);
+            if (current.origin !== expected.origin ||
+                current.pathname !== expected.pathname ||
+                current.searchParams.get("viewpart") !== "videoplayer") {
+                return {
+                    ok: false,
+                    error: /ageverification|sign.?in|login/i.test(current.pathname)
+                        ? "Session HotMovies expiree ou verification d'age requise"
+                        : "Redirection inattendue de la seconde page HotMovies"
+                };
+            }
+
+            if (!doc.body || !doc.body.textContent.trim() && !doc.querySelector("video, iframe")) {
+                return { ok: false, error: "Seconde page HotMovies vide" };
+            }
+
+            // Do not mistake the site shell or an authentication form for the player.
+            const hasPlayer = Boolean(
+                doc.querySelector("video, .movie__scenes__scene, [id*='player'], [class*='video-player']") ||
+                Array.from(doc.scripts).some(script => /AEVideoPlayer/.test(script.textContent || ""))
+            );
+            if (!hasPlayer) {
+                return {
+                    ok: false,
+                    error: "Seconde page chargee, mais lecteur integral introuvable (session ?)"
+                };
+            }
+
+            return { ok: true };
+        } catch (error) {
+            return {
+                ok: false,
+                error: "Lecture de la seconde page impossible (redirection ou origine differente)"
+            };
+        }
+    }
+
     function nasLoadHotMoviesPlayerInBackground() {
         if (!nasIsTopFrame) {
             return;
@@ -910,6 +967,35 @@
                 loadNasMovieExtractionPlan();
                 renderNasPanel();
                 return;
+            }
+
+            // Never dispatch preview streams when the hidden full-player page failed.
+            // Re-evaluate on every click, allowing the user to retry after it loads.
+            const playerStatus = nasHotMoviesFullPlayerStatus();
+            if (!playerStatus.ok) {
+                send.textContent = "✕ LECTEUR — " + playerStatus.error;
+                send.title = playerStatus.error;
+                send.style.maxWidth = "340px";
+                send.style.whiteSpace = "normal";
+                return;
+            }
+
+            if (nasIsHotMoviesDescriptionPage) {
+                const suspect = Array.from(nasVideos.values()).find(video =>
+                    video.selected >= 0 &&
+                    video.variants[video.selected] &&
+                    Number.isFinite(Number(video.duration)) &&
+                    Number(video.duration) > 0 &&
+                    Number(video.duration) < 90
+                );
+                if (suspect) {
+                    send.textContent = "✕ APERCU — flux trop court (" +
+                        nasFormatDuration(suspect.duration) + ")";
+                    send.title = "Flux HLS de moins de 90 secondes : envoi bloque pour eviter une bande-annonce.";
+                    send.style.maxWidth = "340px";
+                    send.style.whiteSpace = "normal";
+                    return;
+                }
             }
 
             send.disabled = true;
